@@ -6,7 +6,6 @@ This service searchs the keyboard backlight Leds
 from their Wayland folder and forces them
 to turn on periodically.
 
-[Spanish version - LEEME.md](LEEME.md)
 
 
 ## Download
