@@ -1,64 +1,71 @@
 #!/bin/bash
 #
-# Periodically forces the keyboard backlight LEDs on.
+# Keeps the keyboard scroll lock LED on. Many backlit keyboards wire their
+# backlight to that LED, and Wayland compositors reset it whenever a lock key
+# changes state, so the value has to be reapplied in a loop.
 #
-# Usage: keyboard_leds.sh [leds_folder] [delay]
-#
-# SIGUSR1 toggles the LEDs between on and off (see switching.sh).
+# Usage: keyboard_leds.sh [leds_folder] [delay_seconds]
+# Send SIGUSR1 to toggle between on and off (switching.sh does this).
 
-leds_folder=${1:-/sys/class/leds/}
+leds_folder=${1:-/sys/class/leds}
 delay=${2:-0.2}
-leds_value=1
+leds_folder=${leds_folder%/}
 
-# PID file used by switching.sh to find this process. /run is only writable
-# by root, so fall back to the temporary directory for local testing.
-pid_file=/run/keyboard_leds.pid
-if [ ! -w "$(dirname "$pid_file")" ]
-then
-    pid_file=${TMPDIR:-/tmp}/keyboard_leds.pid
-fi
-echo $$ > "$pid_file"
-trap 'rm -f "$pid_file"' EXIT
-
-sigusr1_handler() {
-    if [ "$leds_value" -eq 1 ]
-    then
-        leds_value=0
-    else
-        leds_value=1
-    fi
-
-    echo "SIGUSR1 received - LEDs value: $leds_value"
-}
-
-trap sigusr1_handler SIGUSR1
-
-if [ ! -d "$leds_folder" ]
+if [[ ! -d $leds_folder ]]
 then
     echo "Error: '$leds_folder' is not a directory" >&2
     exit 1
 fi
 
-# Always work with a trailing slash so folder and entry can be concatenated
-# safely, no matter how the caller passed the path.
-leds_folder=${leds_folder%/}/
+if [[ ! $delay =~ ^[0-9]*\.?[0-9]+$ ]]
+then
+    echo "Error: delay must be a number of seconds, got '$delay'" >&2
+    exit 1
+fi
+
+# read -t on an idle pipe sleeps without forking a sleep process every pass.
+exec {sleep_fd}<> <(:)
+
+state=1
+declare -A warned=()
+
+toggle() {
+    state=$((1 - state))
+    if ((state))
+    then
+        echo "SIGUSR1 received, LEDs on"
+    else
+        echo "SIGUSR1 received, LEDs off"
+    fi
+    # Bash resumes an interrupted read, so wake it by feeding the pipe.
+    echo >&"$sleep_fd"
+}
+trap toggle USR1
+
+shopt -s nullglob
 
 while :
 do
-    # Rescan on every pass so keyboards plugged in after boot are picked up.
-    # brightness must be written with '>' (overwrite); '>>' (append) and a
-    # preceding sudo (which does not apply to the redirection) do not work.
-    shopt -s nullglob
-    for led_path in "$leds_folder"*"::scrolllock"/brightness
+    # The glob runs on every pass so hotplugged keyboards are picked up.
+    for led in "$leds_folder"/*::scrolllock/brightness
     do
-        [ -f "$led_path" ] || continue
-
-        if ! echo "$leds_value" > "$led_path" 2>/dev/null
+        # Skip the write when the LED already matches: each write turns into
+        # an input event sent to the keyboard.
+        if read -r current < "$led" 2>/dev/null &&
+            (( state ? current > 0 : current == 0 ))
         then
-            echo "Warning: cannot write to $led_path" >&2
+            continue
+        fi
+
+        if echo "$state" 2>/dev/null > "$led"
+        then
+            unset 'warned[$led]'
+        elif [[ -z ${warned[$led]} ]]
+        then
+            warned[$led]=1
+            echo "Warning: cannot write to $led" >&2
         fi
     done
-    shopt -u nullglob
 
-    sleep "$delay"
+    read -rt "$delay" -u "$sleep_fd"
 done
