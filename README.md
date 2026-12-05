@@ -1,58 +1,97 @@
+# led-wayland
 
-# Backlight Keyboard LEDs - with Wayland and Systemd 
+Turns on the backlight of keyboards that wire it to the Scroll Lock LED, on Wayland desktops.
 
+On X11 you could run `xset led 3` and be done. Wayland has no equivalent, and the compositor resets the keyboard LEDs every time Caps Lock or Num Lock changes. led-wayland runs as a small systemd service that writes to `/sys/class/leds/*::scrolllock/brightness` and puts the LED back within 0.2 seconds of the compositor turning it off.
 
-This service searchs the keyboard backlight Leds 
-from their Wayland folder and forces them
-to turn on periodically.
+This is Raffxzr's fork of [alejrot/led-wayland](https://github.com/alejrot/led-wayland). Changes from upstream:
 
+- The loop no longer starts a `sleep` process five times a second, and it only writes to an LED when the value is wrong.
+- Toggling goes through systemd, so there is no PID file to go stale, and it takes effect immediately.
+- The service runs at idle priority inside a systemd sandbox, and its unit no longer has an ordering cycle.
+- The passwordless sudo rule covers only `switching.sh`, and it is checked with `visudo` before it is installed.
+- Keyboards plugged in after boot are picked up without a restart.
 
+## Requirements
 
-## Download
-
-Open a Bash terminal and download the repository, copying and pasting these commands:
+- Linux with systemd
+- bash 4.1 or newer
+- A keyboard whose backlight shows up as a `::scrolllock` LED. Check with:
 
 ```bash
-git clone https://github.com/alejrot/led-wayland.git
-cd led-wayland
+ls /sys/class/leds/ | grep scrolllock
 ```
 
-or simply download the repository as .zip file and extract it.
+If that prints nothing, your keyboard uses a different LED and this service will not help.
 
-## How to Install
-
-
-Copy and paste these commands in terminal
-inside the folders project:
+## Install
 
 ```bash
-sudo chmod +x install.sh
+git clone https://github.com/Raffxzr/led-wayland.git
+cd led-wayland
 sudo ./install.sh
 ```
 
-## Switching LEDs
- 
-To turn on or turn off LEDS execute:
+Run it with `sudo` from your normal account, not from a root shell. The installer uses `$SUDO_USER` to decide who may toggle the LEDs without a password.
 
-```bash 
-sudo /opt/led-wayland/switching.sh  
-```
+The installer copies the scripts to `/opt/led-wayland`, installs `keyboard_leds.service`, and starts it. It also removes files left by older versions of this project.
 
-It doesn't require `sudo` password.
-This command can be added to keyboard shortcuts for better use.
-
-
-## How to Uninstall
-
-Execute this line codes in Bash to erase
-system folder and config files:
+## Toggle the backlight
 
 ```bash
-sudo chmod +x uninstall.sh 
-sudo ./uninstall.sh
+sudo /opt/led-wayland/switching.sh
 ```
 
+No password is asked for this command, so you can bind it to a keyboard shortcut in your desktop settings.
 
-## References:
+## Check that it is running
 
-[Turn on keyboard backlight/leds on wayland (xset led 3 alternative)](https://gist.github.com/ps1dr3x/b15c62eafb388ddf8bb7d3896d1a1cee)
+```bash
+systemctl status keyboard_leds
+journalctl -u keyboard_leds -f
+```
+
+## Change the delay
+
+The second argument is how often, in seconds, the service checks the LEDs. A shorter delay brings the light back faster after you press Caps Lock. A longer one wakes the CPU less often. To change it:
+
+```bash
+sudo systemctl edit keyboard_leds
+```
+
+Add the following, with your own value, then save:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/opt/led-wayland/keyboard_leds.sh /sys/class/leds 0.5
+```
+
+The override is stored in `/etc/systemd/system/keyboard_leds.service.d/` and stays in place when you update.
+
+## Update
+
+From the cloned repository:
+
+```bash
+./update.sh
+```
+
+It pulls the latest commits and runs the installer again.
+
+## Uninstall
+
+```bash
+sudo /opt/led-wayland/uninstall.sh
+```
+
+This stops the service and removes `/opt/led-wayland`, the unit file and the sudoers rule.
+
+## Credits
+
+- Original project by [alejrot](https://github.com/alejrot/led-wayland)
+- The sysfs approach comes from [this gist](https://gist.github.com/ps1dr3x/b15c62eafb388ddf8bb7d3896d1a1cee)
+
+## License
+
+MIT, see [LICENSE](LICENSE).
