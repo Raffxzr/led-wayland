@@ -1,31 +1,28 @@
 #!/bin/bash
 #
-# Uninstalls the keyboard LEDs service, its files and its sudoers rule.
+# Removes the keyboard LED service, its files and its sudoers rule.
 
 set -euo pipefail
 
-if [ "$(id -u)" -ne 0 ]
+if [[ $EUID -ne 0 ]]
 then
-    echo "Error: run this script as root (sudo ./uninstall.sh)" >&2
+    echo "Error: run this script as root (sudo $0)" >&2
     exit 1
 fi
 
-echo "Uninstalling LED's routines and services..."
+unit=keyboard_leds.service
 
-systemctl stop keyboard_leds 2>/dev/null || true
-systemctl disable keyboard_leds 2>/dev/null || true
+echo "Uninstalling led-wayland"
 
-# Removing all routines.
+systemctl disable --now "$unit" 2>/dev/null || true
+
 rm -rf /opt/led-wayland
+rm -f "/etc/systemd/system/$unit" \
+      /etc/sudoers.d/leds_wayland \
+      /etc/sudoers.d/led_wayland \
+      /usr/local/bin/keyboard_leds.sh \
+      /usr/local/bin/keyboard_switch.sh
 
-# Removing the systemd service.
-rm -f /etc/systemd/system/keyboard_leds.service
-
-# Removing user permissions (both current and legacy file names).
-rm -f /etc/sudoers.d/leds_wayland /etc/sudoers.d/led_wayland
-
-# Reloading services - forcing initialization.
 systemctl daemon-reload
 
-echo "Done!"
-echo "LEDs routines uninstalled"
+echo "Done"
